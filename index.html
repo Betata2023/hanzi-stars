@@ -17,6 +17,32 @@ body:has(main.active) .sun,body:has(main.active) .plane{opacity:.18}
 @media(max-width:365px){.answerTop{gap:8px}.opts b{min-width:13px}.opts button:nth-child(8) span{line-height:1.22}.opts button{font-size:.8rem}.home h1{font-size:1.7rem}}
 .logo{letter-spacing:0}.logo svg{margin-right:1px}
 .home h1{font-size:clamp(1.64rem,min(8vw,4.8svh),2.36rem);letter-spacing:1px;padding-left:.48em;white-space:nowrap}.home .rule{font-size:clamp(.85rem,4vw,1.02rem)}.result h1{padding-left:.5em}.logo{font-size:clamp(1rem,4.65vw,1.45rem)}@media(max-width:350px){.logo{font-size:.94rem}.logo svg{width:30px}.info{font-size:.81rem}.home h1{font-size:1.47rem}.home .rule{font-size:.8rem}.result h1{font-size:1.33rem}}
+
+/* records + persistence (added) */
+dialog{overflow:auto}
+.home{gap:11px}.home .kitty{max-height:clamp(118px,19svh,178px)}.home .cta{min-height:52px;padding-block:11px}
+.progress{font-size:.93rem;color:#506880;font-weight:650;text-align:center;line-height:1.5}
+.progress b{color:#b96f06}
+.recSummary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.recSummary div{background:#eef5ff;border-radius:14px;padding:10px 4px;text-align:center}
+.recSummary b{display:block;font-size:1.22rem;color:#2052a3}
+.recSummary span{font-size:.8rem;color:#506880;font-weight:650}
+.barRow{display:grid;grid-template-columns:52px 1fr 64px;align-items:center;gap:8px;font-size:.88rem;font-weight:650;color:#506880;margin:7px 0}
+.bar{height:10px;background:#e3edf7;border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#ffbd36,#ff9d2e);border-radius:99px}
+.recTitle{font-size:1.05rem;margin:18px 0 8px}
+.recRound{border:1.6px solid #d7e5f2;border-radius:16px;padding:11px 12px;margin:9px 0;background:#fff}
+.recHead{display:flex;justify-content:space-between;gap:8px;font-weight:800;font-size:.95rem}
+.recHead .starsTxt{color:#b96f06;white-space:nowrap}
+.recMeta{font-size:.83rem;color:#637495;margin:3px 0 8px;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border-radius:11px;background:#eef2f7;padding:4px 8px 3px;text-align:center;font-size:1.18rem;line-height:1.15;min-width:44px}
+.chip small{display:block;font-size:.66rem;color:#637495;font-weight:650}
+.chip.hit{background:#dff6e8}.chip.miss{background:#ffe4da}.chip.pending{opacity:.75}
+.recActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.recActions .pill{flex:1;white-space:nowrap}
+.danger{color:#b3372a!important;background:#fff0ec!important}
+.emptyRec{text-align:center;padding:18px 6px;color:#506880;font-weight:650}
 </style></head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <g id="cat" stroke="#473432" stroke-linejoin="round" stroke-width="3">
@@ -77,38 +103,78 @@ const symbols={
  wrong:'<path d="m6 6 12 12M6 18 18 6"/>',
  check:'<path d="m4 12 5 5 11-11"/>',
  sound:'<path d="M3 9h4l5-5v16l-5-5H3ZM16 9q3 3 0 6m3-10q6 7 0 14"/>',
- stack:'<path d="m3 7 9-5 9 5-9 5ZM3 12l9 5 9-5M3 17l9 5 9-5"/>'
+ stack:'<path d="m3 7 9-5 9 5-9 5ZM3 12l9 5 9-5M3 17l9 5 9-5"/>',
+ record:'<path d="M5 3h14v18l-2.3-1.6L14.4 21l-2.4-1.6L9.6 21l-2.3-1.6L5 21Z"/><path d="M8.5 8h7M8.5 12h7"/>',
+ play:'<path d="M7 4.5v15l13-7.5Z"/>'
 };
 function ico(name,cls=''){return '<svg viewBox="0 0 24 24" aria-hidden="true" class="ico '+cls+'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+symbols[name]+'</svg>'}
 const kitty='<svg class="kitty" viewBox="0 0 270 180" aria-hidden="true"><use href="#mascot"/></svg>';
 const mixed=new Set(cards.filter(a=>cards.some(b=>b.h===a.h&&b.p!==a.p)).map(a=>a.h));
-let order=[],marks=[],scope=null,picks=new Set(),book=0,mode='home',back=false,lock=0,toastTimer;
+let order=[],marks=[],scope=null,picks=new Set(),book=0,mode='home',back=false,lock=0,toastTimer,pendingSel,recordsLimit=20;
+const STORE_KEY='hanzi-stars-records-v1';
+let storageOK=true;
+function emptyStore(){return {version:1,seen:{},rounds:[],current:null}}
+function loadStore(){
+ try{
+  const raw=localStorage.getItem(STORE_KEY);if(!raw)return emptyStore();
+  const d=JSON.parse(raw);
+  if(!d||typeof d!=='object'||!Array.isArray(d.rounds)||!d.seen||typeof d.seen!=='object')return emptyStore();
+  d.rounds=d.rounds.filter(r=>r&&Array.isArray(r.cards)&&Array.isArray(r.marks));
+  d.current=d.current?d.rounds.find(r=>r.id===d.current.id)||null:null;
+  return d;
+ }catch(e){storageOK=false;return emptyStore()}
+}
+let store=loadStore();
+function saveStore(){
+ try{localStorage.setItem(STORE_KEY,JSON.stringify(store))}
+ catch(e){if(storageOK){storageOK=false;setTimeout(()=>say('这个浏览器暂时不能保存记录，关掉页面后记录会消失'),60)}}
+}
+const seenCount=()=>Object.keys(store.seen).filter(i=>cards[i]).length;
+const bookSeen=b=>Object.keys(store.seen).filter(i=>cards[i]&&(b?cards[i].l>=12:cards[i].l<12)).length;
+const bookTotal=b=>cards.filter(c=>b?c.l>=12:c.l<12).length;
+function scopeLabel(sel){
+ if(!sel)return '随机测试 · 两册';
+ if(sel.length<=3)return sel.map(i=>lessons[i]).join('、');
+ const a=sel.filter(i=>i<12).length;
+ return '自选 '+sel.length+' 课'+(a&&a<sel.length?'（第一册 '+a+' 课 · 第二册 '+(sel.length-a)+' 课）':a?'（第一册）':'（第二册）');
+}
+function fmtTime(ts){try{return new Date(ts).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return ''}}
+function progressLine(){
+ const n=seenCount(),left=cards.length-n;
+ return left>0?'已抽过 <b>'+n+'</b> / '+cards.length+' 张 · 还剩 <b>'+left+'</b> 张没抽过，下一轮优先抽新的':'<b>'+cards.length+' 张全部抽过啦！</b>下一轮从最久没抽的开始';
+}
 const score=()=>marks.filter(Boolean).length;
 const range=n=>Array.from({length:n},(_,i)=>i);
 const indices=range(cards.length);
 const data=(i,n)=>'data:image/webp;base64,'+pics[i][n];
 function shuffle(a){a=[...a];for(let i=a.length-1;i>0;--i){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function draw(selection){
- let pool=indices.filter(i=>!selection||selection.includes(cards[i].l));
- const deck=[],used=new Set();
- function take(candidates,limit){
-  for(const i of shuffle(candidates)){
-   if(deck.length===limit)break;
-   if(!used.has(cards[i].h)){used.add(cards[i].h);deck.push(i)}
+ const pool=indices.filter(i=>!selection||selection.includes(cards[i].l));
+ const deck=[],usedCard=new Set(),usedHanzi=new Set();
+ const unseen=list=>shuffle(list.filter(i=>!store.seen[i]));
+ const oldest=list=>shuffle(list.filter(i=>store.seen[i])).sort((a,b)=>(store.seen[a].lastAt||0)-(store.seen[b].lastAt||0));
+ function take(candidates,limit,allowDupHanzi){
+  for(const i of candidates){
+   if(deck.length>=limit)break;
+   if(usedCard.has(i))continue;
+   if(!allowDupHanzi&&usedHanzi.has(cards[i].h))continue;
+   deck.push(i);usedCard.add(i);usedHanzi.add(cards[i].h);
   }
  }
  if(!selection){
-  take(pool.filter(i=>cards[i].l<12),5);take(pool.filter(i=>cards[i].l>=12),10);
-  return shuffle(deck)
+  take(unseen(pool.filter(i=>cards[i].l<12)),5);
+  take(unseen(pool.filter(i=>cards[i].l>=12)),10);
+  take(unseen(pool),10);
+ }else{
+  take(unseen(pool),10);
  }
- take(pool,10);
- for(const i of shuffle(pool.filter(i=>!deck.includes(i)))) {
-  if(deck.length===10)break;
-  if(cards[deck.at(-1)].h===cards[i].h)[deck[0],deck[deck.length-1]]=[deck.at(-1),deck[0]];
-  deck.push(i)
+ take(oldest(pool),10);
+ take([...unseen(pool),...oldest(pool)],10,true);
+ while(deck.length<10){
+  const cand=shuffle(pool.filter(i=>cards[i].h!==cards[deck.at(-1)].h));
+  deck.push(cand.length?cand[0]:pool[0]);
  }
- while(deck.length<10)deck.push(shuffle(pool.filter(i=>cards[i].h!==cards[deck.at(-1)].h))[0]);
- return deck
+ return shuffle(deck)
 }
 function say(msg){$('.notice').textContent=msg;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('.notice').textContent='',2450)}
 function stop(){if('speechSynthesis' in window)speechSynthesis.cancel()}
@@ -117,13 +183,70 @@ function header(){
 }
 function render(html){main.className=mode==='play'?'active':'';main.innerHTML='<section class="stage">'+html+'</section>';header();window.scrollTo(0,0)}
 function home(){
- stop();mode='home';order=[];marks=[];
- render('<div class="deck"><div class="sheet home">'+kitty+'<h1>今天你几颗星？</h1><p class="rule">每轮抽 10 张，答对一张得一颗星</p><button class="cta" data-act="random">'+ico('dice')+'随机测试</button><button class="cta choose" data-act="lessons">'+ico('book')+'选择课程</button></div></div>')
+ stop();mode='home';
+ if(!store.current){order=[];marks=[]}
+ const cur=store.current;
+ render('<div class="deck"><div class="sheet home">'+kitty+'<h1>今天你几颗星？</h1><p class="rule">每轮抽 10 张，答对一张得一颗星</p>'
+ +(cur?'<button class="cta" data-act="resume">'+ico('play')+'继续上次（第 '+(cur.marks.length+1)+' / 10 张）</button>':'')
+ +'<button class="cta'+(cur?' choose':'')+'" data-act="random">'+ico('dice')+'随机测试</button><button class="cta choose" data-act="lessons">'+ico('book')+'选择课程</button><button class="cta choose" data-act="records">'+ico('record')+'查看记录</button><p class="progress">'+progressLine()+'</p></div></div>')
 }
 function dialog(title,content){
  dlg.innerHTML='<div class="row"><h2 id="dialogTitle">'+title+'</h2><button class="round" data-act="close" aria-label="关闭">'+ico('wrong')+'</button></div>'+content;
  dlg.setAttribute('aria-labelledby','dialogTitle');dlg.showModal()
 }
+
+function roundChips(r){
+ return '<div class="chips">'+r.cards.map((i,k)=>{
+  const d=cards[i];if(!d)return '';
+  const m=r.marks[k],cls=m===undefined?'pending':m?'hit':'miss',mark=m===undefined?'·':m?'✓':'✗';
+  return '<span class="chip '+cls+'" title="'+lessons[d.l]+'">'+d.h+' '+mark+'<small>'+d.p+'</small></span>';
+ }).join('')+'</div>';
+}
+function records(){
+ recordsLimit=20;showRecords();
+}
+function showRecords(){
+ const judged=store.rounds.reduce((a,r)=>a+r.marks.length,0);
+ const right=store.rounds.reduce((a,r)=>a+r.marks.filter(Boolean).length,0);
+ const done=store.rounds.filter(r=>r.completed).length;
+ const wrong=Object.keys(store.seen).filter(i=>cards[i]&&store.seen[i].wrong>0)
+  .sort((a,b)=>store.seen[b].wrong-store.seen[a].wrong);
+ const bar=b=>{
+  const n=bookSeen(b),t=bookTotal(b);
+  return '<div class="barRow"><span>'+(b?'第二册':'第一册')+'</span><span class="bar"><i style="width:'+Math.round(n/t*100)+'%"></i></span><span>'+n+' / '+t+' 张</span></div>';
+ };
+ let html='<p>记录保存在这个浏览器里，下次抽卡会先抽没抽过的字；全部抽完后，从最久没抽的开始。</p>'
+ +'<div class="recSummary"><div><b>'+seenCount()+' / '+cards.length+'</b><span>已抽生字</span></div><div><b>'+done+' 轮</b><span>完成轮次</span></div><div><b>'+(judged?Math.round(right/judged*100)+'%':'—')+'</b><span>答对率（'+right+'/'+judged+'）</span></div></div>'
+ +bar(0)+bar(1);
+ if(!store.rounds.length){
+  html+='<p class="emptyRec">还没有记录，先来一轮随机测试吧。</p>';
+ }else{
+  if(wrong.length){
+   html+='<h3 class="recTitle">没答对过的字（'+wrong.length+' 个）</h3><div class="chips">'
+   +wrong.map(i=>'<span class="chip miss" title="'+lessons[cards[i].l]+'">'+cards[i].h+' ×'+store.seen[i].wrong+'<small>'+cards[i].p+'</small></span>').join('')+'</div>';
+  }
+  html+='<h3 class="recTitle">每一轮记录</h3>';
+  const list=[...store.rounds].reverse();
+  html+=list.slice(0,recordsLimit).map(r=>{
+   const n=r.marks.filter(Boolean).length;
+   const status=r.completed?'已完成':(store.current&&store.current.id===r.id?'进行中':'未完成');
+   return '<div class="recRound"><div class="recHead"><span>'+fmtTime(r.startedAt)+'</span><span class="starsTxt">'+n+' 颗星</span></div>'
+   +'<p class="recMeta">'+scopeLabel(r.scope)+' · '+status+' · 已答 '+r.marks.length+' / '+r.cards.length+' 张</p>'+roundChips(r)+'</div>';
+  }).join('');
+  if(list.length>recordsLimit)html+='<div class="bottom"><button class="pill" data-act="moreRecords">再看更早的记录（还有 '+(list.length-recordsLimit)+' 轮）</button></div>';
+  html+='<div class="recActions"><button class="pill" data-act="exportRecords">导出记录</button><button class="pill danger" data-act="clearRecords">清空全部记录</button></div>';
+ }
+ dialog('我的记录',html);
+}
+function exportRecords(){
+ try{
+  const blob=new Blob([JSON.stringify(store,null,2)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download='hanzi-stars-records.json';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+ }catch(e){say('这个浏览器暂时不能导出记录')}
+}
+
 function choose(){
  dialog('选择课程','<p>可跨册多选，随机抽 10 张。</p><div class="row"><button class="tab" data-act="book" data-n="0">第一册</button><button class="tab" data-act="book" data-n="1">第二册</button></div><div class="row"><button class="plain" data-act="all"></button><button class="plain" data-act="clear">清空选择</button></div><div class="opts"></div><p id="total" class="fine" aria-live="polite"></p><div class="bottom"><button class="cta" data-act="start">开始抽卡</button></div>');
  updatePicker()
@@ -141,7 +264,30 @@ function updatePicker(){
  $('[data-act="start"]').disabled=!count
 }
 function start(sel){
- stop();if(dlg.open)dlg.close();scope=sel;order=draw(scope);marks=[];mode='play';back=false;play()
+ stop();if(dlg.open)dlg.close();scope=sel;order=draw(scope);marks=[];mode='play';back=false;
+ const now=Date.now();
+ const round={id:now+'-'+Math.random().toString(36).slice(2,8),startedAt:now,finishedAt:null,scope:sel,cards:[...order],marks:[],completed:false};
+ order.forEach(i=>{
+  const e=store.seen[i]||(store.seen[i]={count:0,correct:0,wrong:0,lastAt:0});
+  e.count++;e.lastAt=now;
+ });
+ store.rounds.push(round);store.current=round;saveStore();
+ play()
+}
+function requestStart(sel){
+ if(store.current){
+  pendingSel=sel;
+  dialog('还有一轮没完成','<p>上次已答 '+store.current.marks.length+' / 10 张，进度已经保存在这个浏览器里。开始新一轮的话，上次会记为“未完成”，抽过的字也不会重复抽。</p><div class="row"><button class="plain" data-act="confirmStart">开始新一轮</button><button class="pill" data-act="resume">继续上次</button></div>');
+  return;
+ }
+ start(sel);
+}
+function resume(){
+ const cur=store.current;if(!cur){home();return}
+ stop();if(dlg.open)dlg.close();
+ scope=cur.scope;order=[...cur.cards];marks=[...cur.marks];back=!!cur.back;mode='play';
+ if(marks.length>=10){finish();return}
+ play();
 }
 function starRow(){
  return '<div class="stars" role="img" aria-label="获得 '+score()+' 颗星，满分 10 颗">'+range(10).map(k=>ico('star',(k<marks.length?(marks[k]?'hit':'miss'):'')+(k===marks.length-1&&marks[k]?' latest':''))).join('')+'</div>'
@@ -157,13 +303,24 @@ function play(){
 }
 function judge(yes){
  if(!back||mode!=='play')return;lock=performance.now()+180;
- stop();marks.push(yes);back=false;
+ stop();
+ const i=order[marks.length];
+ marks.push(yes);back=false;
+ if(store.current){
+  store.current.marks=[...marks];store.current.back=false;
+  const e=store.seen[i];if(e){if(yes)e.correct++;else e.wrong++}
+  saveStore();
+ }
  if(marks.length===10)finish();else play()
 }
 function finish(){
  mode='end';
+ if(store.current){
+  store.current.marks=[...marks];store.current.completed=true;store.current.finishedAt=Date.now();store.current.back=false;
+  store.current=null;saveStore();
+ }
  const n=score();
- render('<div class="deck"><div class="sheet result">'+kitty+'<h1>我拿到了 <b>'+n+'</b> 颗星！</h1>'+starRow()+'<p>'+(n===10?'全部答对，太棒啦！':n>=7?'做得好！继续加油！':'认真练习就是进步！')+'</p><button class="cta" data-act="again">'+ico('dice')+'再来一轮</button><button class="plain" data-act="home">返回首页</button></div></div>')
+ render('<div class="deck"><div class="sheet result">'+kitty+'<h1>我拿到了 <b>'+n+'</b> 颗星！</h1>'+starRow()+'<p>'+(n===10?'全部答对，太棒啦！':n>=7?'做得好！继续加油！':'认真练习就是进步！')+'</p><p class="progress">'+progressLine()+'</p><button class="cta" data-act="again">'+ico('dice')+'再来一轮</button><button class="plain" data-act="records">查看记录</button><button class="plain" data-act="home">返回首页</button></div></div>')
 }
 function listen(){
  const d=cards[order[marks.length]];
@@ -178,19 +335,26 @@ function listen(){
 }
 function act(a,n){
  switch(a){
- case 'random':start(null);break;
+ case 'random':requestStart(null);break;
  case 'lessons':choose();break;
  case 'book':book=n;updatePicker();break;
  case 'pick':if(picks.has(n))picks.delete(n);else picks.add(n);updatePicker();break;
  case 'all':{const group=current(),remove=group.every(i=>picks.has(i));group.forEach(i=>remove?picks.delete(i):picks.add(i));updatePicker();break}
  case 'clear':picks.clear();updatePicker();break;
- case 'start':if(picks.size)start([...picks]);break;
+ case 'start':if(picks.size)requestStart([...picks]);break;
+ case 'confirmStart':start(pendingSel);break;
+ case 'resume':resume();break;
+ case 'records':records();break;
+ case 'moreRecords':recordsLimit+=20;showRecords();break;
+ case 'exportRecords':exportRecords();break;
+ case 'clearRecords':dialog('清空全部记录？','<p>已抽进度、每一轮成绩和没答对的字都会删掉，下一轮会重新从全部 280 张里抽。这个操作不能恢复。</p><div class="row"><button class="plain danger" data-act="confirmClear">确认清空</button><button class="pill" data-act="records">先不清空</button></div>');break;
+ case 'confirmClear':store=emptyStore();saveStore();if(dlg.open)dlg.close();home();say('记录已清空');break;
  case 'close':dlg.close();break;
- case 'flip':stop();back=!back;play();break;
+ case 'flip':stop();back=!back;if(store.current){store.current.back=back;saveStore()}play();break;
  case 'yes':case 'no':judge(a==='yes');break;
  case 'listen':listen();break;
  case 'again':start(scope);break;
- case 'exit':if(mode==='play'&&marks.length){dialog('结束这轮测试？','<p>本轮已得到 '+score()+' 颗星。回到首页后，本轮进度会清空。</p><div class="row"><button class="plain" data-act="home">返回首页</button><button class="pill" data-act="close">继续答题</button></div>');break}
+ case 'exit':if(mode==='play'&&marks.length){dialog('先休息一下？','<p>本轮已得到 '+score()+' 颗星，进度已保存在这个浏览器里。回到首页后，点“继续上次”就能接着答。</p><div class="row"><button class="plain" data-act="home">返回首页</button><button class="pill" data-act="close">继续答题</button></div>');break}
  case 'home':if(dlg.open)dlg.close();home();break;
  }
 }
